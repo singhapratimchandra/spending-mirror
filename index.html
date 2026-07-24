@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Spending Mirror — your statement, no filters</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+  :root {
+    color-scheme: light;
+    --page:           #f9f9f7;
+    --surface-1:      #fcfcfb;
+    --text-primary:   #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted:     #898781;
+    --grid:           #e1e0d9;
+    --baseline:       #c3c2b7;
+    --border:         rgba(11,11,11,0.10);
+    --series-1: #2a78d6; --series-2: #1baf7a; --series-3: #eda100; --series-4: #008300;
+    --series-5: #4a3aa7; --series-6: #e34948; --series-7: #e87ba4; --series-8: #eb6834;
+    --critical:       #d03b3b;
+    --good:           #006300;
+    --accent:         #2a78d6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page:           #0d0d0d;
+      --surface-1:      #1a1a19;
+      --text-primary:   #ffffff;
+      --text-secondary: #c3c2b7;
+      --text-muted:     #898781;
+      --grid:           #2c2c2a;
+      --baseline:       #383835;
+      --border:         rgba(255,255,255,0.10);
+      --series-1: #3987e5; --series-2: #199e70; --series-3: #c98500; --series-4: #008300;
+      --series-5: #9085e9; --series-6: #e66767; --series-7: #d55181; --series-8: #d95926;
+      --critical:       #d03b3b;
+      --good:           #0ca30c;
+      --accent:         #3987e5;
+    }
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--page);
+    color: var(--text-primary);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 20px 80px; }
+  header h1 { font-size: 28px; letter-spacing: -0.02em; }
+  header p.sub { color: var(--text-secondary); margin-top: 4px; font-size: 15px; }
+  .privacy {
+    display: inline-flex; align-items: center; gap: 6px;
+    margin-top: 10px; font-size: 13px; color: var(--text-muted);
+    border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px;
+  }
+  .privacy b { color: var(--text-secondary); font-weight: 600; }
+
+  /* ---------- dropzone ---------- */
+  #dropzone {
+    margin-top: 28px; border: 2px dashed var(--baseline); border-radius: 16px;
+    background: var(--surface-1); padding: 64px 24px; text-align: center;
+    cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  #dropzone.drag { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--surface-1)); }
+  #dropzone .big { font-size: 19px; font-weight: 600; }
+  #dropzone .hint { color: var(--text-muted); font-size: 14px; margin-top: 6px; }
+  #dropzone .status { margin-top: 14px; font-size: 14px; color: var(--accent); min-height: 20px; }
+  #dropzone .status.err { color: var(--critical); }
+  #fileInput { display: none; }
+
+  /* ---------- dashboard ---------- */
+  #dash { display: none; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-top: 28px; }
+  .tile {
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .tile .label { font-size: 12.5px; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .tile .value { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-top: 2px; }
+  .tile .note  { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; }
+  .tile .value.bad  { color: var(--critical); }
+  .tile .value.good { color: var(--good); }
+
+  .card {
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 14px;
+    padding: 20px; margin-top: 16px;
+  }
+  .card h2 { font-size: 15.5px; font-weight: 650; }
+  .card .subtitle { font-size: 13px; color: var(--text-muted); margin-top: 1px; margin-bottom: 12px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+  .chart-scroll { overflow-x: auto; }
+  svg text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+
+  /* legend */
+  .legend { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+  .legend .row { display: flex; align-items: center; gap: 8px; }
+  .legend .chip { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .legend .name { color: var(--text-primary); }
+  .legend .val  { margin-left: auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .legend .pct  { color: var(--text-muted); width: 44px; text-align: right; font-variant-numeric: tabular-nums; }
+  .donut-flex { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
+
+  /* tooltip */
+  #tip {
+    position: fixed; pointer-events: none; z-index: 50; display: none;
+    background: var(--text-primary); color: var(--page);
+    font-size: 12.5px; line-height: 1.4; padding: 6px 10px; border-radius: 8px;
+    max-width: 260px; box-shadow: 0 4px 14px rgba(0,0,0,.25);
+  }
+  #tip b { font-weight: 650; }
+
+  /* ---------- reality check ---------- */
+  #reality {
+    margin-top: 24px; border-radius: 16px; overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--critical) 45%, var(--border));
+    background: color-mix(in srgb, var(--critical) 6%, var(--surface-1));
+  }
+  #reality .head {
+    padding: 14px 22px; background: var(--critical); color: #fff;
+    font-weight: 700; font-size: 14px; letter-spacing: .06em; text-transform: uppercase;
+    display: flex; align-items: center; gap: 8px;
+  }
+  #reality .body { padding: 22px; }
+  #reality .headline { font-size: 22px; font-weight: 750; letter-spacing: -0.01em; line-height: 1.3; }
+  #reality .verdict { margin-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+  #reality .verdict p { font-size: 15px; color: var(--text-primary); }
+  #reality .verdict p b { color: var(--critical); }
+  #reality .rules { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 14px; }
+  #reality .rules h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-secondary); }
+  #reality .rules ol { margin: 8px 0 0 20px; display: flex; flex-direction: column; gap: 6px; font-size: 14.5px; }
+
+  /* table view */
+  details.tableview { margin-top: 16px; }
+  details.tableview summary { cursor: pointer; font-size: 14px; color: var(--text-secondary); padding: 8px 0; }
+  .txn-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; margin-top: 8px; }
+  table.txns { border-collapse: collapse; width: 100%; font-size: 13px; background: var(--surface-1); }
+  table.txns th, table.txns td { padding: 7px 12px; text-align: left; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  table.txns td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  table.txns th { position: sticky; top: 0; background: var(--surface-1); color: var(--text-muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+  table.txns td.debit { color: var(--critical); }
+  table.txns td.credit { color: var(--good); }
+  .reset { margin-top: 26px; background: none; border: 1px solid var(--border); color: var(--text-secondary);
+    border-radius: 8px; padding: 8px 16px; font-size: 14px; cursor: pointer; }
+  .reset:hover { border-color: var(--baseline); }
+  footer { margin-top: 40px; font-size: 12.5px; color: var(--text-muted); }
+
+  /* savings mode */
+  .savings-controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+  .savings-controls label.tgl { display: flex; align-items: center; gap: 8px; font-size: 14.5px; cursor: pointer; }
+  .savings-controls input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--accent); cursor: pointer; }
+  .savings-controls input[type="number"] {
+    background: var(--page); color: var(--text-primary); border: 1px solid var(--baseline);
+    border-radius: 8px; padding: 8px 12px; font-size: 14px; width: 220px;
+  }
+  .savings-controls button {
+    background: var(--accent); color: #fff; border: none; border-radius: 8px;
+    padding: 9px 18px; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .savings-controls .err-note { color: var(--critical); font-size: 13px; }
+  #runwaySection h2 { margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Spending Mirror</h1>
+    <p class="sub">Drop your bank statement. See where the money actually went. Then read the part you won't like.</p>
+    <span class="privacy">🔒 <b>100% private</b> — the PDF is parsed inside your browser and never uploaded anywhere.</span>
+  </header>
+
+  <div id="dropzone">
+    <div class="big">Drag &amp; drop your account statement PDF here</div>
+    <div class="hint">or click to browse · works with Kotak-style statements (Date / Description / Withdrawal / Deposit / Balance)</div>
+    <div class="status" id="status"></div>
+    <input type="file" id="fileInput" accept="application/pdf">
+  </div>
+
+  <div id="dash">
+    <div class="tiles" id="tiles"></div>
+
+    <div class="card" id="savingsCard">
+      <h2>No income right now?</h2>
+      <div class="subtitle">If this account is fed by your savings — not a salary — the numbers above flatter you. Enter your total savings (all accounts) and recalculate in drawdown mode.</div>
+      <div class="savings-controls">
+        <label class="tgl"><input type="checkbox" id="noIncomeToggle"> I have no income — I'm living off savings</label>
+        <input type="number" id="totalSavings" placeholder="Total savings, e.g. 1500000" min="0" step="1000">
+        <button id="applySavings">Recalculate</button>
+        <span class="err-note" id="savingsErr"></span>
+      </div>
+      <div id="runwaySection" style="display:none">
+        <div class="tiles" id="runwayTiles" style="margin-top:18px"></div>
+        <h2 style="margin-top:20px">Runway — the only chart that matters now</h2>
+        <div class="subtitle" id="runwaySub"></div>
+        <div class="chart-scroll" id="runwayChart"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Balance over the quarter</h2>
+      <div class="subtitle" id="balSub"></div>
+      <div class="chart-scroll" id="balanceChart"></div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <h2>Where the money went</h2>
+        <div class="subtitle" id="catSub"></div>
+        <div class="donut-flex" id="donutChart"></div>
+      </div>
+      <div class="card">
+        <h2>Top outflow destinations</h2>
+        <div class="subtitle">Biggest recipients of your money (self-transfers excluded)</div>
+        <div id="merchChart"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Weekly spending rhythm</h2>
+      <div class="subtitle">Total debits per week — spot the blowout weeks</div>
+      <div class="chart-scroll" id="weeklyChart"></div>
+    </div>
+
+    <div id="reality">
+      <div class="head">⚠ The part you won't like — reality check</div>
+      <div class="body">
+        <div class="headline" id="realityHeadline"></div>
+        <div class="verdict" id="realityBody"></div>
+        <div class="rules">
+          <h3>Non-negotiables if you want out of this</h3>
+          <ol id="realityRules"></ol>
+        </div>
+      </div>
+    </div>
+
+    <details class="tableview">
+      <summary>View every transaction as a table</summary>
+      <div class="txn-table-wrap">
+        <table class="txns" id="txnTable"></table>
+      </div>
+    </details>
+
+    <button class="reset" onclick="location.reload()">Analyse another statement</button>
+  </div>
+
+  <footer>Spending Mirror · runs entirely in your browser · nothing is stored or transmitted.</footer>
+</div>
+<div id="tip"></div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+
+const $ = (id) => document.getElementById(id);
+const INR = (v, dec = 0) => "₹" + Math.abs(v).toLocaleString("en-IN", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+const SERIES = ["--series-1","--series-2","--series-3","--series-4","--series-5","--series-6","--series-7","--series-8"]
+  .map(v => getComputedStyle(document.documentElement).getPropertyValue(v).trim());
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+/* ---------------- PDF → lines ---------------- */
+async function pdfToLines(data) {
+  const doc = await pdfjsLib.getDocument({ data }).promise;
+  const lines = [];
+  for (let p = 1; p <= doc.numPages; p++) {
+    const page = await doc.getPage(p);
+    const tc = await page.getTextContent();
+    const rows = new Map();
+    for (const it of tc.items) {
+      if (!it.str.trim()) continue;
+      const y = Math.round(it.transform[5] / 3) * 3;
+      if (!rows.has(y)) rows.set(y, []);
+      rows.get(y).push({ x: it.transform[4], s: it.str });
+    }
+    [...rows.entries()].sort((a, b) => b[0] - a[0]).forEach(([, items]) => {
+      lines.push(items.sort((a, b) => a.x - b.x).map(i => i.s).join(" ").replace(/\s+/g, " ").trim());
+    });
+  }
+  return lines;
+}
+
+/* ---------------- lines → transactions ---------------- */
+const NUM = /\d[\d,]*\.\d{2}/g;
+const SKIP = /Statement Generated|Page \d+ of|Savings Account Transactions|Chq\/Ref|Account No|Account Statement|CRN x|MICR|IFSC|Withdrawal \(Dr|Nominee|Currency|Branch|Account Type|Account Status/i;
+
+function parseTransactions(lines) {
+  let opening = null;
+  const raw = [];
+  let cur = null;
+  for (const ln of lines) {
+    if (opening === null && /Opening Balance/i.test(ln)) {
+      const n = ln.match(NUM);
+      if (n) opening = parseFloat(n[n.length - 1].replace(/,/g, ""));
+      continue;
+    }
+    const m = ln.match(/^(\d+)\s+(\d{2} [A-Za-z]{3} \d{4})\s+(.*)$/);
+    if (m) { if (cur) raw.push(cur); cur = { date: m[2], rest: m[3] }; }
+    else if (cur && ln && !SKIP.test(ln)) cur.rest += " " + ln;
+  }
+  if (cur) raw.push(cur);
+  if (opening === null || !raw.length) throw new Error("Could not find an 'Opening Balance' row and transactions — is this a bank account statement PDF?");
+
+  let prev = opening;
+  const txns = [];
+  for (const t of raw) {
+    const matches = [...t.rest.matchAll(NUM)];
+    if (matches.length < 2) continue;
+    const bal = parseFloat(matches[matches.length - 1][0].replace(/,/g, ""));
+    let amt = parseFloat(matches[matches.length - 2][0].replace(/,/g, ""));
+    // ground truth = balance delta; auto-correct if the extracted amount disagrees
+    const delta = +(bal - prev).toFixed(2);
+    if (Math.abs(Math.abs(delta) - amt) > 0.01) amt = Math.abs(delta);
+    const desc = t.rest.slice(0, matches[matches.length - 2].index).replace(/\s+/g, " ").trim();
+    txns.push({ date: new Date(t.date), dateStr: t.date, desc, amount: delta >= 0 ? amt : -amt, balance: bal });
+    prev = bal;
+  }
+  return { opening, txns };
+}
+
+/* ---------------- categorisation ---------------- */
+const CATS = [
+  ["Credit-card bills",   /BILL PAID TO CREDIT CARD|CCBILL|ONECARD/i],
+  ["Food delivery",       /ZOMATO|ZEPTO|BLINKIT|SWIGGY|INSTAMART/i],
+  ["Eating out & treats", /MCDONALD|KFC|BURGER|SUBWAY|STARBUCKS|THIRD WAVE|BLUE TOKAI|CHAAYOS|THEOBROMA|CHILIS|PLATTER|PAAN|SWEETS|BAKERY|PIZZA|DOMINO|CAFE|FOODS|FAT KONG|FRESH PRESS|LIQUOR|WINE|JUICE/i],
+  ["Travel & stay",       /ZOOMCAR|ORIX|UBER|OLA CAB|RAPIDO|IRCTC|RAILWAY|FLIGHT|AIRLINE|INDIGO|HOTEL|HOSTEL|BLOOMROOM|MAKEMYTRIP|TRAVEL|MAYFAIR|AIRPORT/i],
+  ["Shopping",            /AMAZON|FLIPKART|MYNTRA|LENSKART|LEVIS|FABINDIA|WATCH|CROSSWORD|BOOK |MISFITS|DECATHLON|KINDLE/i],
+  ["Jewellery",           /JEWE/i],
+  ["Groceries & essentials", /MART|GROCERY|SUPER MAR|KIRANA|DAIRY|VEGETABLE|FRUIT|GENERAL STORE/i],
+  ["Health & pharmacy",   /DAWAI|MEDIC|PHARMA|HOSPITAL|CLINIC|DENTAL/i],
+  ["Bills & subscriptions", /AIRTEL|JIO |POSTPAID|ELECTRICITY|BROADBAND|APPLE MEDIA|APPLE SER|NETFLIX|SPOTIFY|GOOGLE|RECHARGE/i],
+  ["Fitness",             /GYM|FITNESS|CULT/i],
+  ["Donations",           /THAAGAM|FOUNDATION|DONATION/i],
+  ["Self & bank transfers", /KOTAK|APRATIM|Int\.Pd/i],
+];
+function categorise(desc) {
+  for (const [name, rx] of CATS) if (rx.test(desc)) return name;
+  return "People & other UPI";
+}
+function merchantName(desc) {
+  let d = desc.replace(/^(UPI|IMPS|Recd:IMPS)\//i, "").split("/")[0].trim();
+  d = d.replace(/\s+(Sent|Pay|You are|Making).*$/i, "");
+  return d.length > 26 ? d.slice(0, 26) + "…" : d || desc.slice(0, 26);
+}
+
+/* ---------------- tooltip ---------------- */
+const tip = $("tip");
+function showTip(html, ev) {
+  tip.innerHTML = html; tip.style.display = "block";
+  const pad = 14, w = tip.offsetWidth;
+  let x = ev.clientX + pad; if (x + w > innerWidth - 8) x = ev.clientX - w - pad;
+  tip.style.left = x + "px"; tip.style.top = (ev.clientY + pad) + "px";
+}
+function hideTip() { tip.style.display = "none"; }
+
+/* ---------------- charts (hand-rolled SVG) ---------------- */
+const SVGNS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent) {
+  const n = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+
+function balanceChart(container, days) {
+  const W = 1020, H = 240, L = 66, R = 14, T = 14, B = 30;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", style: "min-width:640px" });
+  const maxB = Math.max(...days.map(d => d.balance)) * 1.06;
+  const x = i => L + (W - L - R) * (i / (days.length - 1));
+  const y = v => T + (H - T - B) * (1 - v / maxB);
+  for (let g = 0; g <= 4; g++) {
+    const v = maxB * g / 4;
+    el("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: css("--grid"), "stroke-width": 1 }, svg);
+    el("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", "font-size": 11, fill: css("--text-muted") }, svg)
+      .textContent = v >= 1000 ? "₹" + Math.round(v / 1000) + "k" : "₹" + Math.round(v);
+  }
+  const months = {};
+  days.forEach((d, i) => { const k = d.date.toLocaleString("en", { month: "short" }); if (!(k in months)) months[k] = i; });
+  for (const [k, i] of Object.entries(months))
+    el("text", { x: x(i), y: H - 8, "font-size": 11.5, fill: css("--text-muted") }, svg).textContent = k;
+  const pts = days.map((d, i) => [x(i), y(d.balance)]);
+  el("path", { d: "M" + pts.map(p => p.join(",")).join("L") + `L${x(days.length-1)},${y(0)}L${x(0)},${y(0)}Z`,
+    fill: css("--series-1"), opacity: 0.10 }, svg);
+  el("path", { d: "M" + pts.map(p => p.join(",")).join("L"), fill: "none", stroke: css("--series-1"), "stroke-width": 2, "stroke-linejoin": "round" }, svg);
+  let minI = 0; days.forEach((d, i) => { if (d.balance < days[minI].balance) minI = i; });
+  el("circle", { cx: x(minI), cy: y(days[minI].balance), r: 4.5, fill: css("--critical"), stroke: css("--surface-1"), "stroke-width": 2 }, svg);
+  const lx = Math.min(Math.max(x(minI), L + 70), W - 160);
+  el("text", { x: lx, y: y(days[minI].balance) - 10, "font-size": 11.5, "font-weight": 600, fill: css("--critical"), "text-anchor": "middle" }, svg)
+    .textContent = `low: ${INR(days[minI].balance, 2)} · ${days[minI].date.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}`;
+  // crosshair layer
+  const cross = el("line", { y1: T, y2: H - B, stroke: css("--baseline"), "stroke-width": 1, "stroke-dasharray": "3 3", visibility: "hidden" }, svg);
+  const dot = el("circle", { r: 4, fill: css("--series-1"), stroke: css("--surface-1"), "stroke-width": 2, visibility: "hidden" }, svg);
+  const hit = el("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent" }, svg);
+  hit.addEventListener("mousemove", ev => {
+    const r = svg.getBoundingClientRect();
+    const i = Math.round((ev.clientX - r.left) / r.width * W > L ? ((ev.clientX - r.left) / r.width * W - L) / (W - L - R) * (days.length - 1) : 0);
+    const d = days[Math.max(0, Math.min(days.length - 1, i))];
+    cross.setAttribute("x1", x(days.indexOf(d))); cross.setAttribute("x2", x(days.indexOf(d)));
+    cross.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", x(days.indexOf(d))); dot.setAttribute("cy", y(d.balance)); dot.setAttribute("visibility", "visible");
+    showTip(`<b>${d.date.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</b><br>End-of-day balance: <b>${INR(d.balance, 2)}</b>`, ev);
+  });
+  hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); hideTip(); });
+  container.appendChild(svg);
+}
+
+function donutChart(container, cats, totalOut) {
+  const size = 210, r = 78, cx = size / 2, cy = size / 2, sw = 30;
+  const svg = el("svg", { viewBox: `0 0 ${size} ${size}`, width: size, height: size, style: "flex:none" });
+  let a0 = -Math.PI / 2;
+  const total = cats.reduce((s, c) => s + c.value, 0);
+  cats.forEach((c, i) => {
+    const a1 = a0 + (c.value / total) * Math.PI * 2;
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    const p1 = [cx + r * Math.cos(a0), cy + r * Math.sin(a0)];
+    const p2 = [cx + r * Math.cos(a1), cy + r * Math.sin(a1)];
+    const path = el("path", {
+      d: `M${p1[0]},${p1[1]} A${r},${r} 0 ${large} 1 ${p2[0]},${p2[1]}`,
+      fill: "none", stroke: c.color, "stroke-width": sw, "data-i": i
+    }, svg);
+    path.style.cursor = "pointer";
+    path.addEventListener("mousemove", ev => {
+      path.setAttribute("stroke-width", sw + 5);
+      showTip(`<b>${c.name}</b><br>${INR(c.value)} · ${(c.value / total * 100).toFixed(1)}% of spending`, ev);
+    });
+    path.addEventListener("mouseleave", () => { path.setAttribute("stroke-width", sw); hideTip(); });
+    a0 = a1;
+    // 2px surface gap between segments
+    el("line", { x1: cx + (r - sw / 2 - 1) * Math.cos(a1), y1: cy + (r - sw / 2 - 1) * Math.sin(a1),
+                 x2: cx + (r + sw / 2 + 1) * Math.cos(a1), y2: cy + (r + sw / 2 + 1) * Math.sin(a1),
+                 stroke: css("--surface-1"), "stroke-width": 2 }, svg);
+  });
+  el("text", { x: cx, y: cy - 4, "text-anchor": "middle", "font-size": 17, "font-weight": 700, fill: css("--text-primary") }, svg)
+    .textContent = INR(totalOut);
+  el("text", { x: cx, y: cy + 14, "text-anchor": "middle", "font-size": 11, fill: css("--text-muted") }, svg).textContent = "total out";
+  container.appendChild(svg);
+  const legend = document.createElement("div");
+  legend.className = "legend"; legend.style.flex = "1"; legend.style.minWidth = "230px";
+  legend.innerHTML = cats.map(c =>
+    `<div class="row"><span class="chip" style="background:${c.color}"></span><span class="name">${c.name}</span>` +
+    `<span class="val">${INR(c.value)}</span><span class="pct">${(c.value / total * 100).toFixed(1)}%</span></div>`).join("");
+  container.appendChild(legend);
+}
+
+function hbarChart(container, items) {
+  const W = 480, rowH = 30, L = 4, H = items.length * rowH + 6;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%" });
+  const max = Math.max(...items.map(i => i.value));
+  items.forEach((it, i) => {
+    const y = i * rowH + 4, bw = Math.max(3, (it.value / max) * (W - 240));
+    const bar = el("rect", { x: L + 150, y: y + 4, width: bw, height: 14, rx: 4, fill: css("--series-1") }, svg);
+    el("text", { x: L + 142, y: y + 15, "text-anchor": "end", "font-size": 12, fill: css("--text-primary") }, svg).textContent = it.name;
+    el("text", { x: L + 156 + bw, y: y + 15, "font-size": 11.5, "font-weight": 600, fill: css("--text-secondary") }, svg).textContent = INR(it.value);
+    bar.addEventListener("mousemove", ev => showTip(`<b>${it.full || it.name}</b><br>${INR(it.value)} across ${it.count} transaction${it.count > 1 ? "s" : ""}`, ev));
+    bar.addEventListener("mouseleave", hideTip);
+  });
+  container.appendChild(svg);
+}
+
+function weeklyChart(container, weeks) {
+  const W = 1020, H = 220, L = 66, R = 14, T = 14, B = 34;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", style: "min-width:640px" });
+  const max = Math.max(...weeks.map(w => w.value)) * 1.08;
+  const bw = (W - L - R) / weeks.length;
+  for (let g = 0; g <= 4; g++) {
+    const v = max * g / 4;
+    const y = T + (H - T - B) * (1 - v / max);
+    el("line", { x1: L, x2: W - R, y1: y, y2: y, stroke: css("--grid"), "stroke-width": 1 }, svg);
+    el("text", { x: L - 8, y: y + 4, "text-anchor": "end", "font-size": 11, fill: css("--text-muted") }, svg)
+      .textContent = "₹" + Math.round(v / 1000) + "k";
+  }
+  weeks.forEach((w, i) => {
+    const h = (w.value / max) * (H - T - B);
+    const y = H - B - h;
+    const bar = el("rect", { x: L + i * bw + 3, y, width: bw - 6, height: Math.max(h, 2), rx: 4, fill: css("--series-1") }, svg);
+    if (w.value === Math.max(...weeks.map(q => q.value))) bar.setAttribute("fill", css("--series-6"));
+    el("text", { x: L + i * bw + bw / 2, y: H - 12, "text-anchor": "middle", "font-size": 10.5, fill: css("--text-muted") }, svg)
+      .textContent = w.label;
+    bar.addEventListener("mousemove", ev => showTip(`<b>Week of ${w.label}</b><br>Spent: <b>${INR(w.value)}</b> · ${w.count} debits`, ev));
+    bar.addEventListener("mouseleave", hideTip);
+  });
+  el("line", { x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: css("--baseline"), "stroke-width": 1 }, svg);
+  container.appendChild(svg);
+}
+
+/* ---------------- the reality check ---------------- */
+function realityCheck(a) {
+  const months = a.days / 30.44;
+  const yearlyDelivery = (a.byCat["Food delivery"] || 0) / months * 12;
+  const yearlyEatOut = ((a.byCat["Food delivery"] || 0) + (a.byCat["Eating out & treats"] || 0)) / months * 12;
+  const runwayDays = a.closing / (a.totalOut / a.days);
+  const headline =
+    a.closing < 1000
+      ? `You finished this quarter with ${INR(a.closing, 2)} in the bank. That is not a balance — that's a rounding error.`
+      : a.net < 0
+        ? `You spent ${INR(-a.net)} more than everything that came in. You are financing your lifestyle with your past self's money.`
+        : `You kept only ${INR(a.net)} of the ${INR(a.totalIn)} that flowed through this account. That's a ${(a.net / a.totalIn * 100).toFixed(1)}% survival rate for your money.`;
+
+  const lines = [];
+  const yearlyNet = Math.abs(a.net) < 100 ? 0 : a.net / months * 12;
+  lines.push(`<p><b>${INR(a.totalIn)}</b> came in. <b>${INR(a.totalOut)}</b> went out. Money doesn't stay with you — it commutes through you. At this pace, a year from now this account will have added <b>${yearlyNet < 0 ? "−" : ""}${INR(yearlyNet)}</b> to your net worth${a.net <= 0 ? " — yes, minus" : ""}.</p>`);
+  lines.push(`<p>You made <b>${a.txnCount} transactions in ${a.days} days</b> — that's ${(a.txnCount / a.days).toFixed(1)} a day. Money leaves your account more often than you drink water. Every one of those taps felt small. Together they were <b>${INR(a.totalOut)}</b>.</p>`);
+  if (yearlyEatOut > 0) lines.push(`<p>Food delivery and eating out took <b>${INR((a.byCat["Food delivery"] || 0) + (a.byCat["Eating out & treats"] || 0))}</b> this quarter — annualised, that's <b>${INR(yearlyEatOut)}</b> a year${yearlyDelivery > 20000 ? ` (${INR(yearlyDelivery)} of it just to delivery apps)` : ""}. That is not "treating yourself." That is a second rent paid to Zomato.</p>`);
+  if (a.lowCount > 5) lines.push(`<p>Your balance dropped below ₹1,000 on <b>${a.lowCount} separate days</b>. You weren't unlucky ${a.lowCount} times. You have no buffer, and you keep re-testing that fact.</p>`);
+  if (isFinite(runwayDays)) lines.push(`<p>If income stopped today, your current balance funds your lifestyle for <b>${runwayDays < 1 ? "less than one day" : Math.floor(runwayDays) + " day" + (Math.floor(runwayDays) === 1 ? "" : "s")}</b>. That's your actual safety net — not the one in your head.</p>`);
+  lines.push(`<p>The delusion to drop: "it's all small amounts and it'll sort itself out." It's ${INR(a.totalOut / months)} a month, it's a pattern, and patterns compound — against you.</p>`);
+
+  const rules = [
+    `The moment income lands, auto-move 20% (${INR(a.totalIn / months * 0.2)}/month) to an account you cannot UPI from. Pay yourself before Zomato.`,
+    `Hard weekly cap on delivery + eating out: ${INR(Math.max(500, Math.round(((a.byCat["Food delivery"] || 0) + (a.byCat["Eating out & treats"] || 0)) / (a.days / 7) / 2 / 100) * 100))} — half your current run-rate. Cook or wait.`,
+    `No transaction before 10 a.m. and none after 10 p.m. Impulse lives at the edges of the day.`,
+    `Build a 3-month buffer (${INR(a.totalOut / months * 3)}) before any discretionary purchase over ₹2,000. Until then, you're not "rewarding yourself," you're borrowing from your own future.`,
+  ];
+  return { headline, lines, rules };
+}
+
+/* ---------------- pipeline ---------------- */
+async function handleFile(file) {
+  const status = $("status");
+  status.classList.remove("err");
+  try {
+    status.textContent = "Reading PDF…";
+    const buf = await file.arrayBuffer();
+    const lines = await pdfToLines(buf);
+    status.textContent = "Parsing transactions…";
+    const { opening, txns } = parseTransactions(lines);
+    if (txns.length < 3) throw new Error("Found fewer than 3 transactions — unsupported statement layout?");
+    render(opening, txns);
+    $("dropzone").style.display = "none";
+    $("dash").style.display = "block";
+  } catch (e) {
+    console.error(e);
+    status.textContent = "✗ " + e.message;
+    status.classList.add("err");
+  }
+}
+
+function render(opening, txns) {
+  const debits = txns.filter(t => t.amount < 0);
+  const credits = txns.filter(t => t.amount > 0);
+  const totalOut = debits.reduce((s, t) => s - t.amount, 0);
+  const totalIn = credits.reduce((s, t) => s + t.amount, 0);
+  const net = totalIn - totalOut;
+  const closing = txns[txns.length - 1].balance;
+  const days = Math.max(1, Math.round((txns[txns.length - 1].date - txns[0].date) / 864e5) + 1);
+
+  // daily balance series (carry forward)
+  const daySeries = [];
+  const d0 = new Date(txns[0].date), d1 = new Date(txns[txns.length - 1].date);
+  const balByDay = {};
+  txns.forEach(t => balByDay[t.date.toDateString()] = t.balance);
+  let bal = opening;
+  for (let d = new Date(d0); d <= d1; d.setDate(d.getDate() + 1)) {
+    if (balByDay[d.toDateString()] !== undefined) bal = balByDay[d.toDateString()];
+    daySeries.push({ date: new Date(d), balance: bal });
+  }
+  const lowCount = daySeries.filter(d => d.balance < 1000).length;
+
+  // categories
+  const byCat = {};
+  debits.forEach(t => { const c = categorise(t.desc); byCat[c] = (byCat[c] || 0) + (-t.amount); });
+  const catEntries = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  const top = catEntries.slice(0, 7);
+  const otherVal = catEntries.slice(7).reduce((s, [, v]) => s + v, 0);
+  const donutCats = top.map(([name, value], i) => ({ name, value, color: SERIES[i] }));
+  if (otherVal > 0) donutCats.push({ name: "Other", value: otherVal, color: css("--text-muted") });
+
+  // merchants (exclude self/bank)
+  const byMerch = {};
+  debits.forEach(t => {
+    if (/KOTAK|APRATIM|Int\.Pd/i.test(t.desc)) return;
+    const m = merchantName(t.desc).toUpperCase();
+    byMerch[m] = byMerch[m] || { value: 0, count: 0 };
+    byMerch[m].value += -t.amount; byMerch[m].count++;
+  });
+  const topMerch = Object.entries(byMerch).sort((a, b) => b[1].value - a[1].value).slice(0, 8)
+    .map(([name, v]) => ({ name: name.length > 20 ? name.slice(0, 20) + "…" : name, full: name, value: v.value, count: v.count }));
+
+  // weekly
+  const weekMap = new Map();
+  debits.forEach(t => {
+    const d = new Date(t.date); const day = (d.getDay() + 6) % 7; d.setDate(d.getDate() - day);
+    const k = d.toISOString().slice(0, 10);
+    if (!weekMap.has(k)) weekMap.set(k, { label: d.toLocaleDateString("en-IN", { day: "numeric", month: "short" }), value: 0, count: 0 });
+    weekMap.get(k).value += -t.amount; weekMap.get(k).count++;
+  });
+  const weeks = [...weekMap.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1).map(([, v]) => v);
+
+  // ---- tiles
+  const period = `${txns[0].date.toLocaleDateString("en-IN", { day: "numeric", month: "short" })} – ${txns[txns.length - 1].date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}`;
+  $("tiles").innerHTML = [
+    { label: "Money in", value: INR(totalIn), cls: "", note: period },
+    { label: "Money out", value: INR(totalOut), cls: "bad", note: `${debits.length} debits` },
+    { label: "Net kept", value: (net < 0 ? "−" : "") + INR(net), cls: net < 0 ? "bad" : "good", note: net < 0 ? "spent more than earned" : `${(net / totalIn * 100).toFixed(1)}% of inflows` },
+    { label: "Closing balance", value: INR(closing, closing < 100 ? 2 : 0), cls: closing < 5000 ? "bad" : "", note: "end of period" },
+    { label: "Avg daily spend", value: INR(totalOut / days), cls: "", note: `${(txns.length / days).toFixed(1)} txns/day` },
+    { label: "Days below ₹1,000", value: lowCount, cls: lowCount > 5 ? "bad" : "", note: `of ${days} days` },
+  ].map(t => `<div class="tile"><div class="label">${t.label}</div><div class="value ${t.cls}">${t.value}</div><div class="note">${t.note}</div></div>`).join("");
+
+  $("balSub").textContent = `Opening ${INR(opening, 2)} → closing ${INR(closing, 2)}`;
+  balanceChart($("balanceChart"), daySeries);
+  $("catSub").textContent = `${debits.length} debits, categorised by merchant keywords`;
+  donutChart($("donutChart"), donutCats, totalOut);
+  hbarChart($("merchChart"), topMerch);
+  weeklyChart($("weeklyChart"), weeks);
+
+  // ---- reality check
+  const rc = realityCheck({ totalIn, totalOut, net, closing, days, txnCount: txns.length, byCat, lowCount });
+  $("realityHeadline").textContent = rc.headline;
+  $("realityBody").innerHTML = rc.lines.join("");
+  $("realityRules").innerHTML = rc.rules.map(r => `<li>${r}</li>`).join("");
+
+  // ---- keep state for savings-drawdown mode
+  window.STATE = {
+    txns, debits, credits, totalIn, totalOut, days, byCat,
+    origReality: { h: rc.headline, b: rc.lines.join(""), r: rc.rules.map(r => `<li>${r}</li>`).join("") }
+  };
+
+  // ---- table view
+  $("txnTable").innerHTML =
+    `<tr><th>Date</th><th>Description</th><th>Category</th><th>Amount</th><th>Balance</th></tr>` +
+    txns.map(t =>
+      `<tr><td>${t.dateStr}</td><td>${t.desc.slice(0, 60)}</td><td>${t.amount < 0 ? categorise(t.desc) : "credit"}</td>` +
+      `<td class="num ${t.amount < 0 ? "debit" : "credit"}">${t.amount < 0 ? "−" : "+"}${INR(t.amount)}</td>` +
+      `<td class="num">${INR(t.balance, 2)}</td></tr>`).join("");
+}
+
+/* ---------------- savings-drawdown mode ---------------- */
+const SELF_RX = /APRATIM|KOTAK|CASH DEPOSIT|Int\.Pd/i;
+const fmtShort = v => v >= 1e5 ? "₹" + (v / 1e5).toFixed(1).replace(/\.0$/, "") + "L" : v >= 1e3 ? "₹" + Math.round(v / 1e3) + "k" : "₹" + Math.round(v);
+const monthYear = d => d.toLocaleDateString("en-IN", { month: "short", year: "numeric" });
+
+function savingsAnalysis(S) {
+  const st = window.STATE;
+  const months = st.days / 30.44;
+  const extIncome = st.credits.filter(t => !SELF_RX.test(t.desc)).reduce((s, t) => s + t.amount, 0);
+  const burnTxns = st.debits.filter(t => !/APRATIM|KOTAK|Int\.Pd/i.test(t.desc));
+  const burnTotal = burnTxns.reduce((s, t) => s - t.amount, 0);
+  const oneOffTxns = burnTxns.filter(t => -t.amount >= 15000 && !/BILL PAID TO CREDIT CARD|CCBILL/i.test(t.desc));
+  const oneOffTotal = oneOffTxns.reduce((s, t) => s - t.amount, 0);
+  const recurringMonthly = Math.max(1, (burnTotal - oneOffTotal) / months);
+  const fullMonthly = Math.max(1, burnTotal / months);
+  const extMonthly = extIncome / months;
+  const netRecurring = Math.max(1, recurringMonthly - extMonthly);
+  const netFull = Math.max(1, fullMonthly - extMonthly);
+  const now = new Date();
+  const zeroAt = m => { const d = new Date(now); d.setDate(d.getDate() + Math.round(m * 30.44)); return d; };
+  return {
+    S, months, extIncome, extMonthly, burnTotal, oneOffTotal, oneOffCount: oneOffTxns.length,
+    recurringMonthly, fullMonthly, netRecurring, netFull,
+    runwayRec: S / netRecurring, runwayFull: S / netFull,
+    zeroRec: zeroAt(S / netRecurring), zeroFull: zeroAt(S / netFull),
+    ccMonthly: (st.byCat["Credit-card bills"] || 0) / months,
+    foodMonthly: ((st.byCat["Food delivery"] || 0) + (st.byCat["Eating out & treats"] || 0)) / months
+  };
+}
+
+function runwayChartDraw(container, a) {
+  container.innerHTML = "";
+  const horizon = Math.min(37, Math.ceil(a.runwayRec) + 2);
+  const W = 1020, H = 250, L = 66, R = 16, T = 16, B = 34;
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", style: "min-width:640px" });
+  const x = m => L + (W - L - R) * (m / horizon);
+  const y = v => T + (H - T - B) * (1 - v / (a.S * 1.05));
+  for (let g = 0; g <= 4; g++) {
+    const v = a.S * 1.05 * g / 4;
+    el("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: css("--grid"), "stroke-width": 1 }, svg);
+    el("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", "font-size": 11, fill: css("--text-muted") }, svg).textContent = fmtShort(v);
+  }
+  el("line", { x1: L, x2: W - R, y1: y(0), y2: y(0), stroke: css("--critical"), "stroke-width": 1.5 }, svg);
+  const now = new Date();
+  const step = horizon > 18 ? 6 : 3;
+  for (let m = 0; m <= horizon; m += step) {
+    const d = new Date(now); d.setMonth(d.getMonth() + m);
+    el("text", { x: x(m), y: H - 10, "text-anchor": "middle", "font-size": 10.5, fill: css("--text-muted") }, svg).textContent = monthYear(d);
+  }
+  const drawLine = (netMonthly, color, dash, label) => {
+    const mZero = Math.min(a.S / netMonthly, horizon);
+    el("line", { x1: x(0), y1: y(a.S), x2: x(mZero), y2: y(Math.max(0, a.S - netMonthly * mZero)), stroke: color, "stroke-width": 2, ...(dash ? { "stroke-dasharray": "6 4" } : {}) }, svg);
+    if (a.S / netMonthly <= horizon) {
+      el("circle", { cx: x(mZero), cy: y(0), r: 4.5, fill: css("--critical"), stroke: css("--surface-1"), "stroke-width": 2 }, svg);
+      const d = new Date(now); d.setDate(d.getDate() + Math.round(mZero * 30.44));
+      el("text", { x: Math.min(x(mZero), W - 90), y: y(0) - 8, "text-anchor": "middle", "font-size": 11.5, "font-weight": 650, fill: css("--critical") }, svg)
+        .textContent = `₹0 · ${monthYear(d)}`;
+    }
+    return mZero;
+  };
+  drawLine(a.netRecurring, css("--series-1"), false);
+  drawLine(a.netFull, css("--series-8"), true);
+  container.appendChild(svg);
+  const legend = document.createElement("div");
+  legend.className = "legend"; legend.style.marginTop = "8px"; legend.style.flexDirection = "row"; legend.style.gap = "22px"; legend.style.flexWrap = "wrap";
+  legend.innerHTML =
+    `<div class="row"><span class="chip" style="background:${css("--series-1")}"></span><span class="name">Recurring burn only (${INR(a.netRecurring)}/mo)</span></div>` +
+    `<div class="row"><span class="chip" style="background:${css("--series-8")}"></span><span class="name">Repeating this quarter's full pace, one-offs included (${INR(a.netFull)}/mo)</span></div>`;
+  container.appendChild(legend);
+}
+
+function applySavingsMode() {
+  const on = $("noIncomeToggle").checked;
+  const err = $("savingsErr");
+  err.textContent = "";
+  if (!window.STATE) return;
+  if (!on) {
+    $("runwaySection").style.display = "none";
+    const o = window.STATE.origReality;
+    $("realityHeadline").textContent = o.h; $("realityBody").innerHTML = o.b; $("realityRules").innerHTML = o.r;
+    return;
+  }
+  const S = parseFloat($("totalSavings").value);
+  if (!S || S <= 0) { err.textContent = "Enter your total savings first."; return; }
+  const a = savingsAnalysis(S);
+  const mRec = a.runwayRec, mFull = a.runwayFull;
+  $("runwayTiles").innerHTML = [
+    { label: "Real income / month", value: INR(a.extMonthly), cls: a.extMonthly < 10000 ? "bad" : "", note: "external money only" },
+    { label: "True burn / month", value: INR(a.netRecurring), cls: "bad", note: "recurring, self-transfers removed" },
+    { label: "One-offs this quarter", value: INR(a.oneOffTotal), cls: "", note: `${a.oneOffCount} payments ≥ ₹15,000` },
+    { label: "Runway", value: mRec >= 36 ? "36+ mo" : mRec.toFixed(1) + " mo", cls: mRec < 12 ? "bad" : mRec < 24 ? "" : "good", note: "at recurring burn" },
+    { label: "Money ends", value: mRec >= 36 ? "—" : monthYear(a.zeroRec), cls: mRec < 12 ? "bad" : "", note: mFull >= 36 ? "" : `${monthYear(a.zeroFull)} at full pace` },
+  ].map(t => `<div class="tile"><div class="label">${t.label}</div><div class="value ${t.cls}">${t.value}</div><div class="note">${t.note}</div></div>`).join("");
+  $("runwaySub").textContent = `Your ${INR(S)} of savings, projected forward at your actual burn`;
+  runwayChartDraw($("runwayChart"), a);
+  $("runwaySection").style.display = "block";
+
+  // savings-mode verdict
+  const dailyBurn = a.netRecurring / 30.44;
+  const foodDays = a.foodMonthly / dailyBurn;
+  $("realityHeadline").textContent =
+    `Your real income this quarter was ${INR(a.extIncome)}. Everything else "coming in" was you, moving your own savings. At your burn, ${INR(S)} lasts ${mRec >= 36 ? "under 3 more years" : "until " + monthYear(a.zeroRec)}.`;
+  $("realityBody").innerHTML = [
+    `<p>Strip out the self-transfers and this account consumed <b>${INR(a.burnTotal)}</b> of savings in ${Math.round(a.months * 10) / 10} months — <b>${INR(a.recurringMonthly)}/month recurring</b>, plus <b>${INR(a.oneOffTotal)}</b> in one-off payments. There is no salary refilling the tank. The tank is the tank.</p>`,
+    `<p>At recurring burn alone, your savings hit <b>₹0 in ${mRec >= 36 ? "36+" : mRec.toFixed(1)} months</b>${mRec < 36 ? ` — <b>${monthYear(a.zeroRec)}</b>` : ""}. Repeat a quarter like this one — one-offs included — and the date moves to <b>${mFull >= 36 ? "36+ months out" : monthYear(a.zeroFull)}</b>. That date is not a budgeting metaphor. It's when the card starts declining.</p>`,
+    `<p>Food delivery and eating out run <b>${INR(a.foodMonthly)}/month</b> — every single month of it burns <b>${foodDays.toFixed(0)} days of runway</b>. With no income, Zomato isn't a treat; it's you selling days of your future for convenience.</p>`,
+    `<p>Credit-card bills average <b>${INR(a.ccMonthly)}/month</b> with ₹0 coming in. That's consumption on autopilot — spending next month's savings before next month arrives.</p>`,
+    `<p>The delusion to drop: "savings feel like income because the account keeps refilling." It refills from a bucket with no tap. Every refill is the countdown ticking.</p>`
+  ].join("");
+  $("realityRules").innerHTML = [
+    `Set a fixed monthly withdrawal budget of ${INR(Math.round(a.netRecurring * 0.8 / 1000) * 1000)} (20% below current burn), moved in on the 1st. When it's gone that month, it's gone.`,
+    `Freeze the credit card. ${INR(a.ccMonthly)}/month of autopilot spending is the biggest leak you have.`,
+    `Delivery + eating out capped at ${INR(Math.max(500, Math.round(a.foodMonthly / 2 / 500) * 500))}/month — half the current rate. Each skipped order literally buys back your time.`,
+    `Every ${INR(100000)} you don't spend buys ${(100000 / dailyBurn).toFixed(0)} more days to get income flowing again. Guard days, not rupees.`
+  ].map(r => `<li>${r}</li>`).join("");
+}
+
+/* ---------------- wiring ---------------- */
+$("applySavings").addEventListener("click", applySavingsMode);
+$("noIncomeToggle").addEventListener("change", applySavingsMode);
+const dz = $("dropzone");
+dz.addEventListener("click", () => $("fileInput").click());
+$("fileInput").addEventListener("change", e => e.target.files[0] && handleFile(e.target.files[0]));
+["dragover", "dragenter"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add("drag"); }));
+["dragleave", "drop"].forEach(ev => dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove("drag"); }));
+dz.addEventListener("drop", e => {
+  const f = [...e.dataTransfer.files].find(f => f.type === "application/pdf" || f.name.endsWith(".pdf"));
+  if (f) handleFile(f); else { $("status").textContent = "✗ Please drop a PDF file."; $("status").classList.add("err"); }
+});
+</script>
+</body>
+</html>
